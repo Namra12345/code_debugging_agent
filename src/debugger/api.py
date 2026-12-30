@@ -8,6 +8,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
 
 from debugger.agents import DebugOrchestrator
 from debugger.guardrails import GuardrailConfig, GuardrailError, validate_upload
@@ -24,6 +25,10 @@ from debugger.storage import (
 load_dotenv(override=False)
 
 DEFAULT_DAILY_UPLOAD_LIMIT = 5
+DEFAULT_CORS_ORIGINS = (
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+)
 
 _EXTENSION_LANGUAGE_MAP: dict[str, str] = {
     ".py": "python",
@@ -70,12 +75,20 @@ def _get_daily_limit_from_env() -> int:
     return limit
 
 
+def _get_cors_origins_from_env() -> list[str]:
+    raw = os.getenv("CORS_ORIGINS", "").strip()
+    if not raw:
+        return list(DEFAULT_CORS_ORIGINS)
+    return [origin.strip() for origin in raw.split(",") if origin.strip()]
+
+
 def create_app(
     *,
     storage: StorageRepository | None = None,
     router: LLMRouter | None = None,
     guardrail_config: GuardrailConfig | None = None,
     daily_upload_limit: int | None = None,
+    cors_origins: list[str] | None = None,
 ) -> FastAPI:
     """Create and configure the FastAPI debugging application."""
     cfg = guardrail_config or GuardrailConfig.from_env()
@@ -84,10 +97,21 @@ def create_app(
     active_daily_limit = (
         daily_upload_limit if daily_upload_limit is not None else _get_daily_limit_from_env()
     )
+    active_cors_origins = (
+        cors_origins if cors_origins is not None else _get_cors_origins_from_env()
+    )
 
     api = FastAPI(
         title="Multi-Agent Code Analysis Platform",
         version="0.1.0",
+    )
+
+    api.add_middleware(
+        CORSMiddleware,
+        allow_origins=active_cors_origins,
+        allow_credentials=False,
+        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_headers=["Content-Type", "X-Client-Id"],
     )
 
     @api.get("/health")

@@ -96,6 +96,18 @@ class TestHealthEndpoint:
         assert res.status_code == 200
         assert res.json() == {"status": "ok", "allow_exec": False}
 
+    def test_cors_allows_local_vite_origin(self) -> None:
+        client, _storage, _router = _build_client([])
+        res = client.options(
+            "/debug",
+            headers={
+                "Origin": "http://localhost:5173",
+                "Access-Control-Request-Method": "POST",
+            },
+        )
+        assert res.status_code == 200
+        assert res.headers.get("access-control-allow-origin") == "http://localhost:5173"
+
 
 class TestDebugEndpoint:
     def test_happy_path_approved_and_persists_redacted_artifacts(self) -> None:
