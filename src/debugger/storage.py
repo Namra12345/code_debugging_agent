@@ -182,6 +182,7 @@ class NeonS3StorageRepository:
         self.s3_bucket = s3_bucket.strip()
         self.aws_region = aws_region.strip() or "ap-south-1"
         self._s3_client = s3_client
+        self._schema_ready = False
 
     def _get_s3_client(self) -> Any:
         if self._s3_client is None:
@@ -197,10 +198,13 @@ class NeonS3StorageRepository:
 
     def ensure_schema(self) -> None:
         """Create metadata and daily quota tables if they do not yet exist."""
+        if self._schema_ready:
+            return
         with self._connect() as conn:
             with conn.cursor() as cur:
                 cur.execute(_SCHEMA_SQL)
             conn.commit()
+        self._schema_ready = True
 
     def check_and_increment_quota(
         self,
@@ -212,6 +216,7 @@ class NeonS3StorageRepository:
         if daily_limit <= 0:
             raise QuotaExceededError("Daily upload limit must be positive.")
 
+        self.ensure_schema()
         day = usage_date or datetime.now(timezone.utc).date()
         query = """
         INSERT INTO daily_quotas (usage_date, client_key_hash, uploads_used)
@@ -256,6 +261,7 @@ class NeonS3StorageRepository:
                 ContentType=content_type,
             )
 
+        self.ensure_schema()
         with self._connect() as conn:
             with conn.cursor() as cur:
                 cur.execute(

@@ -298,3 +298,100 @@ class TestLLMRouterFallback:
             "generativelanguage.googleapis.com",
             "api.groq.com",
         ]
+
+    def test_falls_back_on_503_service_unavailable(self) -> None:
+        seen_hosts: list[str] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen_hosts.append(request.url.host)
+            if request.url.host == "generativelanguage.googleapis.com":
+                return httpx.Response(503, json={"error": "model overloaded"})
+            return httpx.Response(
+                200,
+                json={"choices": [{"message": {"content": _FIXER_JSON}}]},
+            )
+
+        client = httpx.Client(transport=httpx.MockTransport(handler))
+        router = LLMRouter(config=self._config(), client=client)
+
+        result = router.generate(AgentRole.FIXER, "sys", "user")
+
+        assert result.fallback_used is True
+        assert result.provider is Provider.GROQ
+        assert result.model == "groq/llama-3.3-70b-versatile"
+        assert seen_hosts == [
+            "generativelanguage.googleapis.com",
+            "api.groq.com",
+        ]
+
+    def test_falls_back_on_empty_response(self) -> None:
+        seen_hosts: list[str] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen_hosts.append(request.url.host)
+            if request.url.host == "openrouter.ai":
+                return httpx.Response(
+                    200,
+                    json={"choices": [{"message": {"content": "   "}}]},
+                )
+            return httpx.Response(
+                200,
+                json={
+                    "candidates": [
+                        {"content": {"parts": [{"text": _VALIDATOR_APPROVED_JSON}]}}
+                    ]
+                },
+            )
+
+        client = httpx.Client(transport=httpx.MockTransport(handler))
+        router = LLMRouter(config=self._config(), client=client)
+
+        result = router.generate(AgentRole.VALIDATOR, "sys", "user")
+
+        assert result.fallback_used is True
+        assert result.provider is Provider.GEMINI
+        assert result.text == _VALIDATOR_APPROVED_JSON
+        assert seen_hosts == [
+            "openrouter.ai",
+            "generativelanguage.googleapis.com",
+        ]
+
+    def test_falls_back_on_null_or_non_json_response(self) -> None:
+        seen_hosts: list[str] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen_hosts.append(request.url.host)
+            if request.url.host == "openrouter.ai":
+                return httpx.Response(
+                    200,
+                    json={"choices": [{"message": {"content": "null"}}]},
+                )
+            return httpx.Response(
+                200,
+                json={
+                    "candidates": [
+                        {"content": {"parts": [{"text": _VALIDATOR_APPROVED_JSON}]}}
+                    ]
+                },
+            )
+
+        client = httpx.Client(transport=httpx.MockTransport(handler))
+        router = LLMRouter(config=self._config(), client=client)
+
+        result = router.generate(AgentRole.VALIDATOR, "sys", "user")
+
+        assert result.fallback_used is True
+        assert result.provider is Provider.GEMINI
+        assert result.text == _VALIDATOR_APPROVED_JSON
+        assert seen_hosts == [
+            "openrouter.ai",
+            "generativelanguage.googleapis.com",
+        ]
+
+    def test_extracts_json_object_with_surrounding_prose(self) -> None:
+        from debugger.agents import _extract_json_object
+
+        raw = f"Here is the analysis:\n```json\n{_SCANNER_JSON}\n```\nDone."
+        parsed = _extract_json_object(raw)
+        assert "logical_errors" in parsed
+        assert "coding_standards" in parsed

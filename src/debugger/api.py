@@ -174,15 +174,32 @@ def create_app(
                 status_code=502,
                 detail={"code": "llm_error", "message": str(exc)},
             ) from exc
+        except Exception as exc:
+            raise HTTPException(
+                status_code=502,
+                detail={
+                    "code": "agent_output_error",
+                    "message": f"Agent output failed validation ({type(exc).__name__}): {exc}",
+                },
+            ) from exc
 
         # 5. Persist metadata and redacted artifacts via StorageRepository.
         s3_prefix = f"runs/{run_id}/"
-        active_storage.save_run(
-            report,
-            redaction.redacted_text,
-            line_count=upload.line_count,
-            s3_prefix=s3_prefix,
-        )
+        try:
+            active_storage.save_run(
+                report,
+                redaction.redacted_text,
+                line_count=upload.line_count,
+                s3_prefix=s3_prefix,
+            )
+        except Exception as exc:
+            raise HTTPException(
+                status_code=500,
+                detail={
+                    "code": "storage_error",
+                    "message": f"Failed to persist run artifacts ({type(exc).__name__}): {exc}",
+                },
+            ) from exc
 
         return report
 

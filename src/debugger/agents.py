@@ -57,8 +57,11 @@ class _ScannerOutput(BaseModel):
 
 
 def _extract_json_object(raw_text: str) -> dict[str, Any]:
-    """Parse a JSON object from an LLM response, stripping optional code fences."""
+    """Parse a JSON object from an LLM response, handling fences and surrounding prose."""
     text = raw_text.strip()
+    if not text:
+        raise ValueError("LLM returned an empty response instead of JSON.")
+
     if text.startswith("```"):
         lines = text.splitlines()
         if lines and lines[0].startswith("```"):
@@ -67,7 +70,17 @@ def _extract_json_object(raw_text: str) -> dict[str, Any]:
             lines = lines[:-1]
         text = "\n".join(lines).strip()
 
-    parsed = json.loads(text)
+    try:
+        parsed = json.loads(text)
+    except json.JSONDecodeError:
+        start = text.find("{")
+        end = text.rfind("}")
+        if start == -1 or end == -1 or end <= start:
+            raise ValueError(
+                f"LLM response did not contain a valid JSON object (length={len(text)})."
+            ) from None
+        parsed = json.loads(text[start : end + 1])
+
     if not isinstance(parsed, dict):
         raise ValueError("Expected a JSON object from LLM response.")
     return parsed

@@ -217,12 +217,23 @@ class LLMRouter:
         if response.status_code == 429:
             raise _RetryableProviderError(f"{provider.value} returned HTTP 429 rate limit")
 
+        if response.status_code in {500, 502, 503, 504}:
+            raise _RetryableProviderError(
+                f"{provider.value} returned transient HTTP {response.status_code} for model {model}"
+            )
+
         if response.status_code >= 400:
             raise LLMRouterError(
                 f"{provider.value} returned HTTP {response.status_code} for model {model}."
             )
 
         text = self._extract_text(provider, response.json())
+        stripped = text.strip()
+        if not stripped or stripped.lower() in {"null", "none"} or "{" not in stripped:
+            raise _RetryableProviderError(
+                f"{provider.value} returned a non-JSON response for model {model} "
+                f"(length={len(stripped)})"
+            )
         return LLMResponse(
             text=text,
             provider=provider,
